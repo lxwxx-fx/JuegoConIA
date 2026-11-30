@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piedra · Papel · Tijera — IA</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+<style>
+  :root{
+    --bg:#0a0a12;
+    --card:rgba(255,255,255,.045);
+    --stroke:rgba(255,255,255,.09);
+    --txt:#f2f2f7;
+    --muted:#9a9ab0;
+    --a1:#7c5cff;
+    --a2:#22d3ee;
+    --a3:#ff5c8a;
+    --ok:#34d399;
+  }
+
+  *{box-sizing:border-box}
+
+  html,body{height:100%}
+
+  body{
+    margin:0;
+    font-family:'Outfit',system-ui,-apple-system,'Segoe UI',sans-serif;
+    color:var(--txt);
+    background:var(--bg);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:clamp(20px,5vw,56px) 18px 40px;
+    min-height:100%;
+    overflow-x:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* Fondo con halos */
+  body::before,
+  body::after{
+    content:"";
+    position:fixed;
+    border-radius:50%;
+    filter:blur(90px);
+    pointer-events:none;
+    z-index:-1;
+  }
+  body::before{
+    width:520px;height:520px;
+    background:radial-gradient(circle,rgba(124,92,255,.55),transparent 70%);
+    top:-180px;left:-140px;
+    animation:float 14s ease-in-out infinite;
+  }
+  body::after{
+    width:480px;height:480px;
+    background:radial-gradient(circle,rgba(34,211,238,.42),transparent 70%);
+    bottom:-200px;right:-120px;
+    animation:float 18s ease-in-out infinite reverse;
+  }
+  @keyframes float{
+    0%,100%{transform:translate(0,0) scale(1)}
+    50%{transform:translate(40px,30px) scale(1.12)}
+  }
+
+  /* ---------- Encabezado ---------- */
+  header{
+    text-align:center;
+    max-width:640px;
+    animation:rise .7s cubic-bezier(.2,.8,.2,1) both;
+  }
+
+  .kicker{
+    display:inline-flex;
+    align-items:center;
+    gap:8px;
+    font-size:.72rem;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    color:var(--muted);
+    border:1px solid var(--stroke);
+    background:rgba(255,255,255,.03);
+    padding:7px 14px;
+    border-radius:999px;
+    margin-bottom:20px;
+  }
+  .dot{
+    width:7px;height:7px;border-radius:50%;
+    background:var(--muted);
+    transition:background .3s, box-shadow .3s;
+  }
+  .dot.live{background:var(--ok);box-shadow:0 0 0 4px rgba(52,211,153,.15)}
+  .dot.load{background:#fbbf24;animation:pulse 1.1s infinite}
+  @keyframes pulse{50%{opacity:.25}}
+
+  h1{
+    font-size:clamp(2rem,6vw,3.4rem);
+    line-height:1.05;
+    font-weight:800;
+    margin:0 0 14px;
+    letter-spacing:-.03em;
+  }
+  h1 span{
+    background:linear-gradient(100deg,var(--a1),var(--a2) 55%,var(--a3));
+    -webkit-background-clip:text;
+    background-clip:text;
+    color:transparent;
+  }
+  header p{
+    color:var(--muted);
+    font-size:clamp(.95rem,2.4vw,1.05rem);
+    line-height:1.6;
+    margin:0;
+    font-weight:300;
+  }
+
+  /* ---------- Tarjeta ---------- */
+  .card{
+    width:100%;
+    max-width:520px;
+    margin-top:34px;
+    background:var(--card);
+    border:1px solid var(--stroke);
+    border-radius:26px;
+    padding:22px;
+    backdrop-filter:blur(18px);
+    -webkit-backdrop-filter:blur(18px);
+    box-shadow:0 30px 70px -30px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.06);
+    animation:rise .7s .1s cubic-bezier(.2,.8,.2,1) both;
+  }
+
+  /* ---------- Zona de carga ---------- */
+  .drop{
+    position:relative;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:6px;
+    padding:34px 20px;
+    border:1.5px dashed rgba(255,255,255,.16);
+    border-radius:20px;
+    cursor:pointer;
+    text-align:center;
+    transition:border-color .25s, background .25s, transform .25s;
+    overflow:hidden;
+  }
+  .drop:hover{border-color:rgba(124,92,255,.6);background:rgba(124,92,255,.06)}
+  .drop.over{
+    border-color:var(--a2);
+    background:rgba(34,211,238,.09);
+    transform:scale(.99);
+  }
+  .drop svg{width:34px;height:34px;stroke:var(--a2);opacity:.9}
+  .drop b{font-weight:600;font-size:.98rem}
+  .drop small{color:var(--muted);font-size:.8rem;font-weight:300}
+  input[type=file]{display:none}
+
+  /* ---------- Botones ---------- */
+  .acciones{
+    display:flex;
+    gap:10px;
+    margin-top:14px;
+  }
+  button{
+    flex:1;
+    font-family:inherit;
+    font-size:.88rem;
+    font-weight:600;
+    color:var(--txt);
+    padding:13px 16px;
+    border-radius:14px;
+    border:1px solid var(--stroke);
+    background:rgba(255,255,255,.05);
+    cursor:pointer;
+    transition:transform .18s, background .2s, border-color .2s, box-shadow .2s;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    gap:8px;
+  }
+  button:hover:not(:disabled){background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.22);transform:translateY(-1px)}
+  button:active:not(:disabled){transform:translateY(0) scale(.985)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primario{
+    background:linear-gradient(100deg,var(--a1),#5b7cff);
+    border-color:transparent;
+    box-shadow:0 12px 30px -12px rgba(124,92,255,.9);
+  }
+  button.primario:hover:not(:disabled){
+    background:linear-gradient(100deg,#8a6dff,#6b8bff);
+    box-shadow:0 16px 34px -12px rgba(124,92,255,1);
+  }
+  button.grabando{
+    background:rgba(255,92,138,.16);
+    border-color:rgba(255,92,138,.5);
+    color:#ffb3c8;
+  }
+
+  /* ---------- Vista previa ---------- */
+  .escena{
+    position:relative;
+    margin-top:18px;
+    border-radius:18px;
+    overflow:hidden;
+    display:none;
+    background:#05050a;
+    border:1px solid var(--stroke);
+    aspect-ratio:4/3;
+  }
+  .escena.on{display:block;animation:rise .35s both}
+  .escena img,
+  .escena video{
+    width:100%;height:100%;
+    object-fit:cover;
+    display:block;
+    transform:scaleX(-1);
+  }
+  .escena img{transform:none}
+  video{display:none}
+  .escena.cam img{display:none}
+  .escena.cam video{display:block}
+
+  .marca{
+    position:absolute;
+    top:12px;left:12px;
+    font-size:.72rem;
+    font-weight:600;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    padding:6px 11px;
+    border-radius:999px;
+    background:rgba(10,10,18,.72);
+    border:1px solid rgba(255,255,255,.14);
+    backdrop-filter:blur(8px);
+  }
+
+  /* ---------- Resultado ---------- */
+  .resultado{
+    margin-top:18px;
+    display:none;
+    animation:rise .4s both;
+  }
+  .resultado.on{display:block}
+
+  .ganador{
+    display:flex;
+    align-items:center;
+    gap:16px;
+    padding:18px;
+    border-radius:18px;
+    background:linear-gradient(100deg,rgba(124,92,255,.16),rgba(34,211,238,.1));
+    border:1px solid rgba(124,92,255,.28);
+  }
+  .ganador .emoji{
+    font-size:2.5rem;
+    line-height:1;
+    filter:drop-shadow(0 6px 18px rgba(124,92,255,.5));
+    animation:pop .5s cubic-bezier(.2,1.5,.4,1) both;
+  }
+  .ganador .texto{min-width:0}
+  .ganador .etiqueta{
+    font-size:.7rem;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .ganador .nombre{
+    font-size:1.45rem;
+    font-weight:700;
+    letter-spacing:-.02em;
+    margin-top:2px;
+    text-transform:capitalize;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+  .ganador .pct{
+    margin-left:auto;
+    font-size:1.05rem;
+    font-weight:600;
+    font-variant-numeric:tabular-nums;
+    color:var(--a2);
+    white-space:nowrap;
+  }
+
+  /* Barras */
+  .barras{
+    margin-top:16px;
+    display:flex;
+    flex-direction:column;
+    gap:11px;
+  }
+  .barra{font-size:.8rem}
+  .barra .fila{
+    display:flex;
+    justify-content:space-between;
+    margin-bottom:6px;
+    color:var(--muted);
+    font-weight:300;
+  }
+  .barra .fila strong{color:var(--txt);font-weight:600}
+  .pista{
+    height:8px;
+    border-radius:99px;
+    background:rgba(255,255,255,.07);
+    overflow:hidden;
+  }
+  .relleno{
+    height:100%;
+    width:0;
+    border-radius:99px;
+    background:linear-gradient(90deg,var(--a1),var(--a2));
+    transition:width .7s cubic-bezier(.2,.8,.2,1);
+  }
+  .barra.top .relleno{background:linear-gradient(90deg,var(--a1),var(--a3))}
+
+  .ganador.dudoso{
+    background:rgba(255,255,255,.045);
+    border-color:var(--stroke);
+  }
+  .ganador.dudoso .pct{color:var(--muted)}
+  .ganador.dudoso .emoji{filter:none}
+
+  footer{
+    margin-top:26px;
+    color:#6b6b82;
+    font-size:.74rem;
+    text-align:center;
+    font-weight:300;
+    max-width:460px;
+    line-height:1.6;
+    animation:rise .7s .2s both;
+  }
+
+  .error{
+    margin-top:14px;
+    font-size:.82rem;
+    color:#ffb3c8;
+    background:rgba(255,92,138,.1);
+    border:1px solid rgba(255,92,138,.3);
+    padding:11px 14px;
+    border-radius:12px;
+    display:none;
+  }
+  .error.on{display:block}
+
+  @keyframes rise{
+    from{opacity:0;transform:translateY(14px)}
+    to{opacity:1;transform:translateY(0)}
+  }
+  @keyframes pop{
+    from{opacity:0;transform:scale(.4) rotate(-14deg)}
+    to{opacity:1;transform:scale(1) rotate(0)}
+  }
+
+  @media (max-width:420px){
+    .acciones{flex-direction:column}
+    .ganador .emoji{font-size:2rem}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="kicker"><span class="dot load" id="dot"></span><span id="estado">Cargando modelo…</span></div>
+  <h1>Piedra, papel <span>o tijera</span></h1>
+  <p>Sube una foto o usa la cámara y la IA reconocerá tu jugada al instante.</p>
+</header>
+
+<main class="card">
+  <label class="drop" id="drop" for="foto">
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 16V4m0 0L8 8m4-4 4 4"/>
+      <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+    </svg>
+    <b>Arrastra una imagen aquí</b>
+    <small>o haz clic para elegir un archivo</small>
+  </label>
+  <input type="file" id="foto" accept="image/*">
+
+  <div class="acciones">
+    <button class="primario" id="btnArchivo">Elegir imagen</button>
+    <button id="btnCam">Usar cámara</button>
+  </div>
+
+  <div class="escena" id="escena">
+    <img id="vista" alt="Vista previa">
+    <video id="cam" playsinline muted></video>
+    <span class="marca" id="marca">Foto</span>
+  </div>
+
+  <div class="error" id="error"></div>
+
+  <div class="resultado" id="resultado">
+    <div class="ganador" id="ganador">
+      <span class="emoji" id="emoji">✊</span>
+      <div class="texto">
+        <div class="etiqueta">Resultado</div>
+        <div class="nombre" id="nombre">—</div>
+      </div>
+      <span class="pct" id="pct">0%</span>
+    </div>
+    <div class="barras" id="barras"></div>
+  </div>
+</main>
+
+<footer>
+  Consejo: buena luz, la mano entera dentro del cuadro y un fondo sin objetos parecidos.<br>
+  Modelo de Teachable Machine · todo se calcula en tu navegador, ninguna imagen se sube a un servidor.
+</footer>
+
+<script>
+const URL_MODELO = "https://teachablemachine.withgoogle.com/models/NIzLh6wcl/";
+
+const $ = id => document.getElementById(id);
+const el = {
+  dot: $("dot"), estado: $("estado"),
+  drop: $("drop"), input: $("foto"), btnArchivo: $("btnArchivo"), btnCam: $("btnCam"),
+  escena: $("escena"), vista: $("vista"), cam: $("cam"), marca: $("marca"),
+  resultado: $("resultado"), emoji: $("emoji"), nombre: $("nombre"), pct: $("pct"),
+  barras: $("barras"), error: $("error"), ganador: $("ganador")
+};
+
+let modelo = null;
+let stream = null;
+let prediciendo = false;
+let timer = null;
+
+/* Confianza mínima para dar una jugada por buena */
+const UMBRAL = 0.55;
+
+/* ---------- Nombres y emojis por clase ---------- */
+function emojiPara(nombre) {
+  const n = String(nombre).toLowerCase();
+  if (n.includes("piedra") || n.includes("rock")) return "✊";
+  if (n.includes("papel") || n.includes("pepel") || n.includes("paper")) return "✋";
+  if (n.includes("tijera") || n.includes("scissor")) return "✌️";
+  return "🤖";
+}
+
+/* El modelo tiene la etiqueta escrita "Pepel": se muestra corregida */
+function nombreBonito(nombre) {
+  const n = String(nombre).toLowerCase();
+  if (n.includes("pepel") || n.includes("papel")) return "Papel";
+  if (n.includes("piedra")) return "Piedra";
+  if (n.includes("tijera")) return "Tijera";
+  return nombre;
+}
+
+/* ---------- Estado superior ---------- */
+function setEstado(texto, tipo) {
+  el.estado.textContent = texto;
+  el.dot.className = "dot " + (tipo === "ok" ? "live" : tipo === "err" ? "" : "load");
+}
+
+function mostrarError(msg) {
+  el.error.textContent = msg;
+  el.error.classList.add("on");
+}
+function limpiarError() {
+  el.error.classList.remove("on");
+}
+
+/* ---------- Cargar modelo ---------- */
+async function iniciar() {
+  try {
+    modelo = await tmImage.load(URL_MODELO + "model.json", URL_MODELO + "metadata.json");
+    setEstado("Modelo listo", "ok");
+  } catch (e) {
+    setEstado("Modelo no disponible", "err");
+    mostrarError("No se pudo cargar el modelo. Revisa tu conexión e intenta recargar la página.");
+  }
+}
+
+/* ---------- Pintar resultados ---------- */
+function pintar(predicciones) {
+  const ordenadas = [...predicciones].sort((a, b) => b.probability - a.probability);
+  const top = ordenadas[0];
+  const seguro = top.probability >= UMBRAL;
+
+  el.ganador.classList.toggle("dudoso", !seguro);
+  el.emoji.textContent = seguro ? emojiPara(top.className) : "🤔";
+  el.emoji.style.animation = "none";
+  void el.emoji.offsetWidth;
+  el.emoji.style.animation = "";
+  el.nombre.textContent = seguro ? nombreBonito(top.className) : "No estoy seguro";
+  el.pct.textContent = Math.round(top.probability * 100) + "%";
+
+  if (!el.barras.children.length) {
+    el.barras.innerHTML = ordenadas.map((p, i) =>
+      `<div class="barra${i === 0 ? " top" : ""}">
+         <div class="fila"><span>${emojiPara(p.className)} ${nombreBonito(p.className)}</span><strong>0%</strong></div>
+         <div class="pista"><div class="relleno"></div></div>
+       </div>`
+    ).join("");
+  }
+
+  [...el.barras.children].forEach((barra, i) => {
+    const p = ordenadas[i];
+    if (!p) return;
+    const pct = Math.round(p.probability * 100);
+    barra.classList.toggle("top", i === 0);
+    barra.querySelector("strong").textContent = pct + "%";
+    barra.querySelector(".relleno").style.width = pct + "%";
+  });
+
+  el.resultado.classList.add("on");
+}
+
+/* ---------- Suavizado temporal (solo cámara) ----------
+   Promedia los últimos fotogramas: así el resultado no salta de una
+   jugada a otra por culpa de un frame borroso. */
+const VENTANA = 8;
+let historial = [];
+
+function reiniciarHistorial() {
+  historial = [];
+}
+
+function suavizar(predicciones) {
+  historial.push(predicciones.map(p => p.probability));
+  if (historial.length > VENTANA) historial.shift();
+
+  return predicciones.map((p, i) => {
+    const suma = historial.reduce((acc, h) => acc + h[i], 0);
+    return { className: p.className, probability: suma / historial.length };
+  });
+}
+
+/* ---------- Predecir ---------- */
+async function predecir(fuente) {
+  if (!modelo || prediciendo) return;
+  prediciendo = true;
+  try {
+    const predicciones = await modelo.predict(fuente);
+    pintar(suavizar(predicciones));
+    limpiarError();
+  } catch (e) {
+    mostrarError("No se pudo analizar la imagen.");
+  } finally {
+    prediciendo = false;
+  }
+}
+
+/* Para fotos se prueba la imagen completa y un recorte cuadrado centrado,
+   y gana la lectura con mayor confianza. Ayuda cuando la mano ocupa solo
+   una parte del cuadro o la foto no es cuadrada. */
+function recorteCentrado(img) {
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  const lado = Math.min(w, h);
+  const cuadro = document.createElement("canvas");
+  cuadro.width = cuadro.height = 224;
+  cuadro.getContext("2d").drawImage(
+    img, (w - lado) / 2, (h - lado) / 2, lado, lado, 0, 0, 224, 224
+  );
+  return cuadro;
+}
+
+async function predecirFoto(img) {
+  if (!modelo || prediciendo) return;
+  prediciendo = true;
+  try {
+    let mejor = null;
+    for (const fuente of [img, recorteCentrado(img)]) {
+      const p = await modelo.predict(fuente);
+      const tope = Math.max(...p.map(x => x.probability));
+      if (!mejor || tope > mejor.tope) mejor = { tope, p };
+    }
+    pintar(mejor.p);
+    limpiarError();
+  } catch (e) {
+    mostrarError("No se pudo analizar la imagen.");
+  } finally {
+    prediciendo = false;
+  }
+}
+
+/* ---------- Foto ---------- */
+async function usarArchivo(archivo) {
+  if (!archivo || !archivo.type.startsWith("image/")) {
+    mostrarError("Ese archivo no es una imagen.");
+    return;
+  }
+  detenerCamara();
+  reiniciarHistorial();
+  el.escena.classList.add("on");
+  el.escena.classList.remove("cam");
+  el.marca.textContent = "Foto";
+  el.vista.src = URL.createObjectURL(archivo);
+  try {
+    await el.vista.decode();
+    await predecirFoto(el.vista);
+  } catch (e) {
+    mostrarError("No se pudo leer la imagen.");
+  }
+}
+
+el.input.addEventListener("change", () => {
+  if (el.input.files[0]) usarArchivo(el.input.files[0]);
+});
+
+el.btnArchivo.addEventListener("click", () => el.input.click());
+
+/* ---------- Arrastrar y soltar ---------- */
+["dragenter", "dragover"].forEach(ev =>
+  el.drop.addEventListener(ev, e => { e.preventDefault(); el.drop.classList.add("over"); })
+);
+["dragleave", "drop"].forEach(ev =>
+  el.drop.addEventListener(ev, e => { e.preventDefault(); el.drop.classList.remove("over"); })
+);
+el.drop.addEventListener("drop", e => {
+  const archivo = e.dataTransfer.files[0];
+  if (archivo) usarArchivo(archivo);
+});
+
+/* ---------- Cámara ---------- */
+const lienzo = document.createElement("canvas");
+const ctx = lienzo.getContext("2d");
+
+async function iniciarCamara() {
+  if (!modelo) { mostrarError("Espera a que el modelo termine de cargar."); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 640 } },
+      audio: false
+    });
+    el.cam.srcObject = stream;
+    await el.cam.play();
+
+    el.escena.classList.add("on", "cam");
+    el.marca.textContent = "Cámara en vivo";
+    el.btnCam.textContent = "Detener cámara";
+    el.btnCam.classList.add("grabando");
+    limpiarError();
+    reiniciarHistorial();
+    bucle();
+  } catch (e) {
+    mostrarError("No se pudo abrir la cámara. Revisa los permisos del navegador.");
+  }
+}
+
+function bucle() {
+  if (!stream) return;
+  if (!prediciendo && el.cam.videoWidth) {
+    lienzo.width = el.cam.videoWidth;
+    lienzo.height = el.cam.videoHeight;
+    ctx.drawImage(el.cam, 0, 0, lienzo.width, lienzo.height);
+    predecir(lienzo);
+  }
+  timer = setTimeout(bucle, 550);
+}
+
+function detenerCamara() {
+  clearTimeout(timer);
+  timer = null;
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  el.cam.srcObject = null;
+  el.btnCam.textContent = "Usar cámara";
+  el.btnCam.classList.remove("grabando");
+  if (el.escena.classList.contains("cam")) {
+    el.escena.classList.remove("on", "cam");
+    el.resultado.classList.remove("on");
+    el.barras.innerHTML = "";
+  }
+}
+
+el.btnCam.addEventListener("click", () => stream ? detenerCamara() : iniciarCamara());
+
+iniciar();
+</script>
+</body>
+</html>
